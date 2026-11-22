@@ -133,6 +133,22 @@ class TournamentFlowTest(unittest.TestCase):
                        game_time_budget_s=0.5, max_consecutive_failures=1000)
             self.assertLess(time.time() - t0, 3.0)  # butcesiz: 20 deneme x 0.3 sn x puzzle sayisi
 
+    def test_art_arda_hata_kesmesi(self):
+        from arena.run_match import run_match
+        with tempfile.TemporaryDirectory() as tmp:
+            from bank.build_bank import build_bank
+            from agents_examples.baseline import BaselineGenerator
+            bank = str(Path(tmp, "b.jsonl"))
+            build_bank(BaselineGenerator(), 3, bank, games=["queens"], isolate=False)
+            from arena.sandboxed_solver import SandboxedSolver
+            s = SandboxedSolver("agents_examples.evil_solvers:CrashingSolver", mode="local")
+            try:
+                m = run_match(s, bank, 5.0, 8.0, max_consecutive_errors=2)
+            finally:
+                s.close()
+        g = m["per_game"]["queens"]
+        self.assertEqual(g["budget_skipped"], g["total"] - 2)
+
     def test_tahmin(self):
         solves, secs = estimate_worst_case(15, 10, 3, 12.0, workers=4)
         self.assertEqual(solves, 15 * 15 * 10 * 3)

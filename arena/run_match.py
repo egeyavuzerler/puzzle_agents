@@ -111,7 +111,8 @@ def run_one(solver, puzzle: dict, time_limit_s: float, hard_timeout_s: float,
 
 def run_match(solver, bank_path: str, time_limit_s: float, hard_timeout_s: float,
               memory_mb: int = 1024, cpu_seconds: int = 60,
-              max_puzzles: int | None = None, pool_time_budget_s: float | None = None) -> dict:
+              max_puzzles: int | None = None, pool_time_budget_s: float | None = None,
+              max_consecutive_errors: int | None = None) -> dict:
     """
     pool_time_budget_s: bu havuza (bank dosyasina) harcanabilecek TOPLAM duvar-saati suresi. Dolunca kalan
     puzzle'lar calistirilmaz, cozulmemis sayilir (None = sinirsiz). Her puzzle'da sert zaman asimina dusen
@@ -119,6 +120,7 @@ def run_match(solver, bank_path: str, time_limit_s: float, hard_timeout_s: float
     """
     _auto_register_defaults()
     pool_start = time.perf_counter()
+    consecutive_errors = 0
 
     per_game = {}
     total = 0
@@ -143,12 +145,15 @@ def run_match(solver, bank_path: str, time_limit_s: float, hard_timeout_s: float
             stat["total"] += 1
             total += 1
 
-            if pool_time_budget_s is not None and time.perf_counter() - pool_start > pool_time_budget_s:
+            budget_out = pool_time_budget_s is not None and time.perf_counter() - pool_start > pool_time_budget_s
+            streak_out = max_consecutive_errors is not None and consecutive_errors >= max_consecutive_errors
+            if budget_out or streak_out:
                 stat["timeout_or_error"] += 1
                 stat["budget_skipped"] += 1
                 if stat["first_error"] is None:
                     stat["first_error"] = (f"havuz zaman butcesi doldu ({pool_time_budget_s:g}s): "
-                                           "kalan puzzle'lar cozulmemis sayildi")
+                                           "kalan puzzle'lar cozulmemis sayildi") if budget_out else (
+                        f"art arda {max_consecutive_errors} hata/zaman asimi: kalan puzzle'lar cozulmemis sayildi")
                 continue
 
             if getattr(solver, "is_sandboxed", False):
@@ -159,6 +164,7 @@ def run_match(solver, bank_path: str, time_limit_s: float, hard_timeout_s: float
             stat["total_time"] += result.time_seconds
             total_time += result.time_seconds
 
+            consecutive_errors = consecutive_errors + 1 if result.error else 0
             if result.error:
                 stat["timeout_or_error"] += 1
                 if str(result.error).startswith("HARD TIMEOUT"):
@@ -213,6 +219,8 @@ def main():
     parser.add_argument("--cpu-seconds", type=int, default=60,
                          help="solver process'ine CPU süresi limiti (saniye, varsayılan 60)")
     parser.add_argument("--max-puzzles", type=int, default=None, help="test için havuzun bir kısmı")
+    parser.add_argument("--max-consecutive-errors", type=int, default=None,
+                         help="art arda bu kadar hata/sert zaman asimindan sonra havuzun kalani cozulmemis sayilir")
     parser.add_argument("--pool-time-budget", type=float, default=None,
                          help="bu havuza harcanacak TOPLAM süre (saniye); dolunca kalan puzzle'lar çözülmemiş sayılır")
     parser.add_argument("--sandbox", choices=["none", "local", "docker"], default="none",
@@ -240,7 +248,8 @@ def main():
     try:
         summary = run_match(solver, args.bank, args.time_limit, hard_timeout,
                              args.memory_mb, args.cpu_seconds, args.max_puzzles,
-                             pool_time_budget_s=args.pool_time_budget)
+                             pool_time_budget_s=args.pool_time_budget,
+                             max_consecutive_errors=args.max_consecutive_errors)
     finally:
         if hasattr(solver, "close"):
             solver.close()

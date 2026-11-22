@@ -194,7 +194,8 @@ def estimate_worst_case(n_teams: int, per_type: int, n_games: int, hard_timeout_
 
 def run_tournament(teams, per_type, bank_dir, time_limit_s, hard_timeout_s,
                     memory_mb, cpu_seconds, max_puzzles=None, weights=None,
-                    games=None, workers=1, prebuilt_banks=False, pool_time_budget_s=None):
+                    games=None, workers=1, prebuilt_banks=False, pool_time_budget_s=None,
+                    max_consecutive_errors=None):
     Path(bank_dir).mkdir(parents=True, exist_ok=True)
     _auto_register_defaults()
     if games is not None:
@@ -256,7 +257,7 @@ def run_tournament(teams, per_type, bank_dir, time_limit_s, hard_timeout_s,
             summary = run_match(
                 solver_team["solver"], bank_paths[gen_team["name"]],
                 time_limit_s, hard_timeout_s, memory_mb, cpu_seconds, max_puzzles,
-                pool_time_budget_s=pool_time_budget_s,
+                pool_time_budget_s=pool_time_budget_s, max_consecutive_errors=max_consecutive_errors,
             )
             with lock:
                 done[0] += 1
@@ -370,6 +371,9 @@ def main():
                          help="virgullu oyun listesi, ornegin queens,tango,slitherlink (varsayilan: kayitli TUM oyunlar)")
     parser.add_argument("--workers", type=int, default=1,
                          help="ayni anda kac solver calissin (yalnizca --sandbox local/docker; varsayilan 1)")
+    parser.add_argument("--max-consecutive-errors", type=int, default=None,
+                         help="bir havuzda art arda bu kadar hata/sert zaman asimi olursa kalan puzzle'lar cozulmemis "
+                              "sayilir (takili solver maliyeti: N x hard-timeout / havuz). Yarisma onerisi: 5")
     parser.add_argument("--pool-time-budget", type=float, default=None,
                          help="bir solver'in TEK bir rakip havuzuna harcayabilecegi toplam sure (sn); dolunca kalan puzzle'lar "
                               "cozulmemis sayilir. Yarisma onerisi: 150 (= 30 puzzle x 5 sn)")
@@ -395,7 +399,7 @@ def main():
             teams, args.per_type, args.bank_dir,
             args.time_limit, args.hard_timeout, args.memory_mb, args.cpu_seconds, args.max_puzzles,
             weights=weights, games=games, workers=args.workers, prebuilt_banks=args.prebuilt_banks,
-            pool_time_budget_s=args.pool_time_budget,
+            pool_time_budget_s=args.pool_time_budget, max_consecutive_errors=args.max_consecutive_errors,
         )
     finally:
         for t in teams:

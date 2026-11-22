@@ -43,7 +43,7 @@ echo "== 4/4 turnuva matrisi (docker, workers=$WORKERS, havuz butcesi 150 sn)"
 ARGS=(); for t in $TEAMS; do ARGS+=(--team "$t:$t:MyGenerator:MySolver"); done
 python3 arena/run_tournament.py "${ARGS[@]}" --sandbox docker --prebuilt-banks --bank-dir "$OUT" \
   --submission-dir "$DIR/{team}" --games "$GAMES" --per-type "$PER_TYPE" \
-  --workers "$WORKERS" --pool-time-budget 150 --time-limit 5 --hard-timeout 8 2>&1 | tee "$OUT/tournament.log"
+  --workers "$WORKERS" --pool-time-budget 150 --max-consecutive-errors 5 --time-limit 5 --hard-timeout 8 2>&1 | tee "$OUT/tournament.log"
 T2=$(date +%s)
 echo
 echo "================ OZET ================"

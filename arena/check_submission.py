@@ -56,6 +56,10 @@ from core.registry import _auto_register_defaults, list_games
 
 OK, WARN, ERR = "[OK]    ", "[UYARI] ", "[HATA]  "
 
+# Hakem degerleri (README "Hakem degerleri" tablosu ile ayni olmali)
+_REFEREE_PER_TYPE = 10
+_REFEREE_GAME_BUDGET_S = 600.0
+
 
 def _load_class(spec: str):
     module_path, class_name = spec.split(":")
@@ -246,6 +250,13 @@ def run_checks(generator_spec: str | None, solver_spec: str | None, games: list[
             say(tag, line)
             if st["ok"] and st["seconds"] / max(1, st["ok"]) > gen_timeout_s * 0.5:
                 say(WARN, f"{g}: yavas, puzzle basina ort. {st['seconds']/st['ok']:.1f}s (sinir {gen_timeout_s:g}s)")
+            if st["ok"]:
+                avg = st["seconds"] / st["ok"]
+                est = int(_REFEREE_GAME_BUDGET_S / max(avg, 1e-9))
+                if est < _REFEREE_PER_TYPE:
+                    say(WARN, f"{g}: puzzle basina ort. {avg:.1f}s; hakemin {_REFEREE_GAME_BUDGET_S:g}s oyun butcesinde "
+                              f"~{est}/{_REFEREE_PER_TYPE} puzzle uretilir, havuz eksik kalir "
+                              "(eksik kisim rakiplerce cozulmus sayilir)")
         if res["written"] > 0:
             own_bank = path
 

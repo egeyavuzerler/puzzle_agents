@@ -221,6 +221,17 @@ class StatikTarama(unittest.TestCase):
         report, text = self._run("takim_sinif.py", code, "Gen", "Sol")
         self.assertGreaterEqual(report["errors"], 2, text)
 
+    def test_yavas_generator_doluluk_uyarisi(self):
+        import arena.check_submission as cs
+        eski = cs._REFEREE_GAME_BUDGET_S
+        cs._REFEREE_GAME_BUDGET_S = 1e-9      # hakem butcesini minicik yap: her generator "yavas" gorunsun
+        try:
+            report, text = self._run("takim_yavas.py", self.GOOD)
+        finally:
+            cs._REFEREE_GAME_BUDGET_S = eski
+        self.assertIn("havuz eksik kalir", text)
+        self.assertEqual(report["errors"], 0, text)
+
     def test_yazma_uyarisi(self):
         code = textwrap.dedent(self.GOOD) + "\ndef _w():\n    open('x.txt', 'w').write('a')\n"
         report, text = self._run("takim_yaz.py", code)

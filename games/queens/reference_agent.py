@@ -91,7 +91,7 @@ def solve_n_queens_any(n: int, rng: random.Random) -> list[tuple[int, int]]:
     return solution
 
 
-def generate_queens(rng: random.Random, difficulty: int) -> dict:
+def generate_queens(rng: random.Random, difficulty: int) -> tuple[dict, list]:
     """Once N-Queens coz (klasik backtracking), sonra her kralice
     hucresine ayri bir region id ver, kalan hucreleri en yakin kralicenin
     region'ina ata (basit "Voronoi" mantigi)."""

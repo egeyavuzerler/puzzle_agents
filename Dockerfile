@@ -29,7 +29,8 @@
 #            --mount type=bind,src="$PWD/submissions/takimA",dst=/submission,readonly \
 #            --mount type=bind,src="$PWD/out",dst=/out \
 #            puzzle-arena python /app/bank/build_bank.py \
-#            --generator takima_agent:TakimAGenerator --out /out/takim_a_bank.jsonl --per-type 500
+#            --generator takima_agent:TakimAGenerator --out /out/takim_a_bank.jsonl --per-type 10 \
+#            --games queens,tango,slitherlink
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app

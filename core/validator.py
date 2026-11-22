@@ -19,6 +19,11 @@ import functools
 from abc import ABC, abstractmethod
 
 
+def is_int(x) -> bool:
+    """Gercek tam sayi mi? (bool, float ve str DEGIL -- True/1.0 gibi degerler sekil kontrolunu atlatmasin)"""
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
 def _crash_safe(fn):
     """
     Validator metodunu sarar: icinde herhangi bir istisna (TypeError,
@@ -45,6 +50,16 @@ class BasePuzzleValidator(ABC):
         for name in ("validate_puzzle_shape", "validate_solution"):
             if name in cls.__dict__:
                 setattr(cls, name, _crash_safe(cls.__dict__[name]))
+
+    def canonicalize(self, puzzle: dict) -> dict:
+        """
+        Gecerli bulunan bir puzzle'i KANONIK forma getirir (havuza bu hali yazilir).
+        Amac: ayni puzzle'in farkli yazilislarini (liste sirasi, id numaralandirmasi,
+        kenar yonu) tek forma indirip tekrar kontrolunu guclendirmek ve bu degerlerin
+        takimlar arasi gizli haberlesme kanali olmasini onlemek.
+        Varsayilan: oldugu gibi dondurur. Oyunlar gerektiginde override eder.
+        """
+        return puzzle
 
     @abstractmethod
     def validate_puzzle_shape(self, puzzle: dict) -> tuple[bool, str | None]:

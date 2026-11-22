@@ -29,14 +29,28 @@ Kullanim:
     python3 arena/run_tournament.py \
         --team baseline:agents_examples.baseline:BaselineGenerator:BaselineSolver \
         --team takim2:takim2_agent:Takim2Generator:Takim2Solver \
-        --per-type 20 --time-limit 8 --hard-timeout 12 --out results/tournament.json
+        --per-type 10 --time-limit 5 --hard-timeout 8 --out results/tournament.json
+
+YARISMA GUNU (3 oyun, izole, paralel):
+    python3 arena/run_tournament.py --games queens,tango,slitherlink --sandbox docker \
+        --submission-dir submissions --workers 4 \
+        --team takimA:takima:MyGenerator:MySolver --team takimB:takimb:MyGenerator:MySolver ...
+  * --games: yalnizca yarisma oyunlari (verilmezse KAYITLI TUM oyunlar; bu durumda generator'lar
+    yarismada olmayan oyunlardan da ceza yer).
+  * --workers N: farkli solver'lari ayni anda N tane calistirir (yalniz --sandbox local/docker).
+    Olculen sureler CPU yarisi yuzunden biraz gurultulu olur; esit skorda siralama etkilenebilir.
+  * --prebuilt-banks: havuzlari ONCEDEN container'da urettiyseniz (Dockerfile basligindaki tarif)
+    bunlari kullanir; katilimcinin generator modulu hakem process'inde HIC import edilmez.
+    Havuz dosyasi: <bank-dir>/<takim>_bank.jsonl (eksik dosya = bos havuz = tam ceza).
 """
 
 import argparse
 import importlib
 import json
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -53,7 +67,8 @@ def _load_class(module_path: str, class_name: str):
 
 
 def parse_team_spec(spec: str, sandbox: str = "none", docker_image: str = "puzzle-arena",
-                     submission_dir: str | None = None, memory_mb: int = 1024, cpu_seconds: int = 60):
+                     submission_dir: str | None = None, memory_mb: int = 1024, cpu_seconds: int = 60,
+                     load_generator: bool = True):
     """
     spec format: 'takim_adi:modul.yolu:GeneratorSinifi:SolverSinifi'
 
@@ -67,14 +82,15 @@ def parse_team_spec(spec: str, sandbox: str = "none", docker_image: str = "puzzl
     if len(parts) != 4:
         raise ValueError(f"gecersiz --team format: {spec!r} (beklenen: ad:modul:Generator:Solver)")
     name, module_path, gen_class_name, solver_class_name = parts
-    GenClass = _load_class(module_path, gen_class_name)
+    # load_generator=False (--prebuilt-banks): generator modulu hakem process'inde import EDILMEZ
+    GenClass = _load_class(module_path, gen_class_name) if load_generator else None
     if sandbox == "none":
         solver = _load_class(module_path, solver_class_name)()
     else:
         solver = SandboxedSolver(f"{module_path}:{solver_class_name}", mode=sandbox,
                                   docker_image=docker_image, submission_dir=submission_dir,
                                   memory_mb=memory_mb, cpu_seconds=cpu_seconds)
-    return {"name": name, "generator": GenClass(), "solver": solver}
+    return {"name": name, "generator": GenClass() if GenClass is not None else None, "solver": solver}
 
 
 def parse_game_weights(text: str | None):
@@ -160,16 +176,39 @@ def rank_order(scores: dict, times: dict | None, time_higher_is_better: bool):
     return sorted(scores.items(), key=key)
 
 
+def estimate_worst_case(n_teams: int, per_type: int, n_games: int, hard_timeout_s: float, workers: int = 1):
+    """En kotu durum ust siniri: her solver her havuzdaki HER puzzle'da sert zaman asimina dusuyor.
+    (solve_sayisi, saniye) dondurur. Gercek sure genelde cok daha kisadir ama yavas/zayif solver'lar
+    bu sinira yaklasabilir; yarisma gunu planini bu sayiya gore yapin."""
+    solves = n_teams * (n_teams * per_type * n_games)
+    return solves, solves * hard_timeout_s / max(1, workers)
+
+
 def run_tournament(teams, per_type, bank_dir, time_limit_s, hard_timeout_s,
-                    memory_mb, cpu_seconds, max_puzzles=None, weights=None):
+                    memory_mb, cpu_seconds, max_puzzles=None, weights=None,
+                    games=None, workers=1, prebuilt_banks=False):
     Path(bank_dir).mkdir(parents=True, exist_ok=True)
+    _auto_register_defaults()
+    if games is not None:
+        unknown = [g for g in games if g not in list_games()]
+        if unknown:
+            raise ValueError(f"bilinmeyen oyun(lar): {unknown} (bilinenler: {list_games()})")
 
     bank_paths = {}
     for team in teams:
         out_path = str(Path(bank_dir) / f"{team['name']}_bank.jsonl")
+        if prebuilt_banks:
+            if Path(out_path).exists():
+                n = sum(1 for line in Path(out_path).read_text(encoding="utf-8").splitlines() if line.strip())
+                print(f"[bank] {team['name']}: hazir havuz kullaniliyor ({n} puzzle): {out_path}", flush=True)
+            else:
+                print(f"[bank] UYARI: {out_path} yok -> {team['name']} havuzu BOS sayilir (tam ceza)", flush=True)
+                Path(out_path).write_text("", encoding="utf-8")
+            bank_paths[team["name"]] = out_path
+            continue
         print(f"[bank] {team['name']} icin havuz uretiliyor ({per_type}/tur)...", flush=True)
         t0 = time.time()
-        result = build_bank(team["generator"], per_type, out_path)
+        result = build_bank(team["generator"], per_type, out_path, games=games)
         print(f"       {result['written']} puzzle yazildi, "
               f"{result['failed_shape']} sekil-gecersiz, "
               f"{result['failed_solution']} cozulemez (solution kanitlanamadi), "
@@ -178,43 +217,70 @@ def run_tournament(teams, per_type, bank_dir, time_limit_s, hard_timeout_s,
               f"{time.time()-t0:.1f}s", flush=True)
         bank_paths[team["name"]] = out_path
 
-    _auto_register_defaults()
-    all_games = list_games()
+    all_games = list(games) if games else list_games()
     penalize = max_puzzles is None
     matrix = {}            # oyun-agirlikli GERCEK cozulme orani (solver skoru icin)
     gen_matrix = {}        # eksik banka cezali "etkin" oran (generator skoru icin)
     time_matrix = {}       # hakemin olctugu ortalama cozum suresi (sadece cozulenler)
     full_results = {}
     total_pairs = len(teams) * len(teams)
-    pair_i = 0
+    solves, worst_s = estimate_worst_case(len(teams), per_type, len(all_games), hard_timeout_s, workers)
+    print(f"[tahmin] {len(teams)} takim, oyun basina {per_type} puzzle, {len(all_games)} oyun -> en fazla {solves} "
+          f"cozum denemesi. HEPSI sert zaman asimina (>{hard_timeout_s:g}s) dusse ust sinir ~{worst_s/3600:.1f} saat "
+          f"(workers={workers}); gercek sure genelde cok daha kisa.", flush=True)
+
     for gen_team in teams:
         matrix[gen_team["name"]] = {}
         gen_matrix[gen_team["name"]] = {}
         time_matrix[gen_team["name"]] = {}
         full_results[gen_team["name"]] = {}
-        for solver_team in teams:
-            pair_i += 1
-            print(f"[arena {pair_i}/{total_pairs}] {solver_team['name']} solver'i "
-                  f"{gen_team['name']} havuzuna karsi...", flush=True)
+
+    if workers > 1 and not all(isinstance(t["solver"], SandboxedSolver) for t in teams):
+        print("[uyari] --workers>1 yalnizca --sandbox local/docker ile calisir; seri calistiriliyor", flush=True)
+        workers = 1
+
+    lock = threading.Lock()
+    done = [0]
+
+    def play(solver_team):
+        out = []
+        for gen_team in teams:
             summary = run_match(
                 solver_team["solver"], bank_paths[gen_team["name"]],
                 time_limit_s, hard_timeout_s, memory_mb, cpu_seconds, max_puzzles,
             )
-            g_name, s_name = gen_team["name"], solver_team["name"]
+            with lock:
+                done[0] += 1
+                print(f"[arena {done[0]}/{total_pairs}] {solver_team['name']} solver'i {gen_team['name']} "
+                      f"havuzuna karsi: solve_rate={weighted_actual_rate(summary, weights):.3f}", flush=True)
+            out.append((gen_team["name"], summary))
+        return solver_team["name"], out
+
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            played = list(ex.map(play, teams))
+    else:
+        played = [play(t) for t in teams]
+
+    for s_name, results in played:
+        for g_name, summary in results:
             matrix[g_name][s_name] = weighted_actual_rate(summary, weights)
             gen_matrix[g_name][s_name] = generator_effective_rate(
                 summary, per_type, all_games, weights, penalize_shortfall=penalize)
             time_matrix[g_name][s_name] = summary.get("avg_solved_time_s")
             full_results[g_name][s_name] = summary
-            print(f"       solve_rate={matrix[g_name][s_name]:.3f}", flush=True)
 
     team_names = [t["name"] for t in teams]
 
     solver_scores = {}
     solver_times = {}
     for solver_name in team_names:
-        # Hic puzzle'i olmayan bir havuz (generator hic uretememis) solver'i cezalandirmasin
-        gens = [g for g in team_names if full_results[g][solver_name]["total_puzzles"] > 0]
+        # Solver skoru DIGER takimlarin havuzlariyla olculur (kendi havuzu haric: kendi generator'una
+        # gore ayarlanmis solver avantaj saglamasin; generator skorunda da kendi solver'i haric tutulur).
+        # Hic puzzle'i olmayan bir havuz (generator hic uretememis) solver'i cezalandirmasin.
+        gens = [g for g in team_names if g != solver_name and full_results[g][solver_name]["total_puzzles"] > 0]
+        if not gens:   # tek takim / rakip havuzu yok: yalnizca deneme amacli, kendi havuzuna bak
+            gens = [g for g in team_names if full_results[g][solver_name]["total_puzzles"] > 0]
         rates = [matrix[g][solver_name] for g in gens]
         solver_scores[solver_name] = sum(rates) / len(rates) if rates else 0.0
         solver_times[solver_name] = _mean([time_matrix[g][solver_name] for g in gens])
@@ -273,10 +339,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--team", action="append", required=True,
                          help="format: ad:modul.yolu:GeneratorSinifi:SolverSinifi (birden fazla kez verilebilir)")
-    parser.add_argument("--per-type", type=int, default=10)
+    parser.add_argument("--per-type", type=int, default=10,
+                         help="oyun basina puzzle (katilimci README'sindeki hakem degeri: 10)")
     parser.add_argument("--bank-dir", default="bank/tournament")
-    parser.add_argument("--time-limit", type=float, default=8.0)
-    parser.add_argument("--hard-timeout", type=float, default=12.0)
+    parser.add_argument("--time-limit", type=float, default=5.0,
+                         help="solver puzzle basina sure siniri, sn (katilimci README'sindeki hakem degeri: 5)")
+    parser.add_argument("--hard-timeout", type=float, default=8.0,
+                         help="solver sert duvar-saati siniri, sn (README: 8)")
     parser.add_argument("--memory-mb", type=int, default=1024)
     parser.add_argument("--cpu-seconds", type=int, default=60)
     parser.add_argument("--max-puzzles", type=int, default=None)
@@ -288,7 +357,14 @@ def main():
                          help='oyun agirliklari (JSON), ornegin \'{"zip": 2, "hashi": 1.5}\'; belirtilmeyen oyun = 1')
     parser.add_argument("--submission-dir", default=None,
                          help="--sandbox docker: katılımcı kodunun klasörü (salt-okunur bağlanır)")
+    parser.add_argument("--games", default=None,
+                         help="virgullu oyun listesi, ornegin queens,tango,slitherlink (varsayilan: kayitli TUM oyunlar)")
+    parser.add_argument("--workers", type=int, default=1,
+                         help="ayni anda kac solver calissin (yalnizca --sandbox local/docker; varsayilan 1)")
+    parser.add_argument("--prebuilt-banks", action="store_true",
+                         help="havuzlari uretme; <bank-dir>/<takim>_bank.jsonl dosyalarini (container'da uretilmis) kullan")
     args = parser.parse_args()
+    games = [g.strip() for g in args.games.split(",") if g.strip()] if args.games else None
 
     try:
         weights = parse_game_weights(args.game_weights)
@@ -296,7 +372,8 @@ def main():
         parser.error(str(e))
 
     teams = [parse_team_spec(spec, args.sandbox, args.docker_image, args.submission_dir,
-                              args.memory_mb, args.cpu_seconds) for spec in args.team]
+                              args.memory_mb, args.cpu_seconds,
+                              load_generator=not args.prebuilt_banks) for spec in args.team]
     if len(teams) < 1:
         print("en az 1 takim gerekli")
         sys.exit(1)
@@ -305,7 +382,7 @@ def main():
         result = run_tournament(
             teams, args.per_type, args.bank_dir,
             args.time_limit, args.hard_timeout, args.memory_mb, args.cpu_seconds, args.max_puzzles,
-            weights=weights,
+            weights=weights, games=games, workers=args.workers, prebuilt_banks=args.prebuilt_banks,
         )
     finally:
         for t in teams:

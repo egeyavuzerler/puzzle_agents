@@ -5,7 +5,11 @@ GONDERMEDEN ONCE kendi generator ve solver'inizi, organizatorun kullanacagi
 AYNI izole hatla deneyin. Sorunlari yarisma gunu degil simdi gorun.
 
 Kontrol ettikleri:
-  1. Yukleme: modul import ediliyor mu, sinif var mi, olusturulabiliyor mu
+  1. Yukleme: modul import ediliyor mu, sinif var mi, olusturulabiliyor mu.
+     Ayrica dosyaniz STATIK taranir: dosya adi gecerli mi, yalnizca izinli
+     import'lar var mi (standart kutuphane + core/games/agents_examples),
+     sinif adlari MyGenerator/MySolver mi. (Ag/dosya kisitlari bu yerel
+     kontrolde UYGULANMAZ; yalnizca hakem ortaminda uygulanir.)
   2. GENERATOR: her oyundan birkac puzzle uretir; sekil + witness solution
      kontrolunden gecen kac tanesi havuza girerdi (organizatorle ayni kural,
      ayni sure/bellek siniri, generate() ayri process'te calisir)
@@ -30,8 +34,11 @@ Cikis kodu: [HATA] varsa 1, yoksa 0. [UYARI]'lar gonderimi engellemez ama bakmay
 """
 
 import argparse
+import ast
 import importlib
+import importlib.util
 import os
+import re
 import sys
 import tempfile
 import traceback
@@ -59,8 +66,99 @@ def _short_tb() -> str:
     return traceback.format_exc(limit=3).strip().splitlines()[-1]
 
 
+# Hakem ortaminda (Docker imaji) bulunan repo paketleri: bunlar import edilebilir.
+_REPO_PACKAGES = {"core", "games", "agents_examples"}
+# Bu klasorlerdeki modüller "organizator kodu"dur; teslim kurallari (dosya adi, sinif adi) onlara uygulanmaz.
+_REPO_INTERNAL_DIRS = {"core", "games", "agents_examples", "arena", "bank", "tests"}
+_FILENAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*\.py$")
+# Standart kutuphanede olup hakem ortaminda ise yaramayacak / sorun cikaracak modüller
+_RISKY_MODULES = {"socket", "ssl", "urllib", "http", "ftplib", "smtplib", "poplib", "imaplib",
+                  "telnetlib", "subprocess", "ctypes"}
+
+
+def _module_file(module_path: str):
+    try:
+        spec = importlib.util.find_spec(module_path)
+    except (ImportError, ValueError, AttributeError):
+        return None
+    origin = getattr(spec, "origin", None)
+    if not origin or not str(origin).endswith(".py"):
+        return None
+    return Path(origin).resolve()
+
+
+def _is_internal(path: Path) -> bool:
+    try:
+        return path.relative_to(ROOT).parts[0] in _REPO_INTERNAL_DIRS
+    except ValueError:
+        return False
+
+
+def _static_report(spec: str, expected_class: str, say, scan_file: bool = True) -> None:
+    """Teslim dosyasini calistirmadan tarar: dosya adi, import'lar, sinif adi, dosya yazma/ag uyarilari."""
+    module_path, _, class_name = spec.partition(":")
+    path = _module_file(module_path)
+    if path is None or _is_internal(path):
+        return
+    if class_name != expected_class:
+        say(ERR, f"sinif adi '{class_name}': teslimde '{expected_class}' adli sinif aranir, adi degistirin")
+    if not scan_file:
+        return
+    if not _FILENAME_RE.match(path.name):
+        say(ERR, f"dosya adi '{path.name}' gecersiz: yalnizca harf, rakam ve alt cizgi (A-Z a-z 0-9 _) "
+                 "kullanin ve harfle baslayin (ornek: takim_adi.py)")
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        return  # asil hata yukleme adiminda gorunur
+    stdlib = getattr(sys, "stdlib_module_names", None)
+    seen: set[str] = set()
+    for node in ast.walk(tree):
+        names = []
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level and node.level > 0:
+                if "relative" not in seen:
+                    seen.add("relative")
+                    say(ERR, "goreli import (from . import ...) kullanilamaz: teslim TEK dosyadir")
+                continue
+            names = [node.module or ""]
+        for full in names:
+            top = full.split(".")[0]
+            if not top or top in seen:
+                continue
+            seen.add(top)
+            if top in _REPO_PACKAGES:
+                continue
+            if stdlib is not None and top in stdlib:
+                if top in _RISKY_MODULES:
+                    say(WARN, f"'{top}' import ediliyor: hakem ortaminda ag yoktur ve alt surec/yerel kutuphane "
+                              "kullanimi kisitlidir, kodunuz buna dayanmamali")
+                continue
+            if stdlib is not None:
+                say(ERR, f"'{full}' standart kutuphane degil ve hakem ortaminda KURULU DEGIL (numpy dahil): "
+                         "import hatasi alirsiniz. Kodunuzu yalnizca standart kutuphane ile yazin")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            fn = node.func
+            if isinstance(fn, ast.Name) and fn.id == "open":
+                mode = None
+                if len(node.args) >= 2 and isinstance(node.args[1], ast.Constant):
+                    mode = node.args[1].value
+                for kw in node.keywords:
+                    if kw.arg == "mode" and isinstance(kw.value, ast.Constant):
+                        mode = kw.value.value
+                if isinstance(mode, str) and any(ch in mode for ch in "wax+"):
+                    say(WARN, f"satir {node.lineno}: dosyaya yazma (open(..., '{mode}')): hakem ortaminda dosya "
+                              "sistemi salt-okunurdur, yazma hata verir")
+            elif isinstance(fn, ast.Attribute) and fn.attr in ("write_text", "write_bytes"):
+                say(WARN, f"satir {node.lineno}: dosyaya yazma ({fn.attr}): hakem ortaminda dosya sistemi "
+                          "salt-okunurdur, yazma hata verir")
+
+
 def run_checks(generator_spec: str | None, solver_spec: str | None, games: list[str] | None = None,
-               per_type: int = 3, time_limit_s: float = 10.0, gen_timeout_s: float = 20.0,
+               per_type: int = 3, time_limit_s: float = 5.0, gen_timeout_s: float = 20.0,
                extra_paths: list[str] | None = None, out=print) -> dict:
     """Kontrolleri calistirir, raporu `out` ile yazdirir, {"errors": n, "warnings": n, ...} dondurur."""
     _auto_register_defaults()
@@ -84,7 +182,14 @@ def run_checks(generator_spec: str | None, solver_spec: str | None, games: list[
 
     # ------------------------------------------------------------ 1) yukleme
     out("\n[1/3] Yukleme")
+    out("  (Not: ag ve dosya kisitlari yalnizca hakem ortaminda uygulanir; bu kontrol onlari yerelde\n"
+        "   uygulamaz, bu yuzden dosyaniz asagida ayrica statik olarak taranir.)")
     generator = solver = None
+    if generator_spec:
+        _static_report(generator_spec, "MyGenerator", say)
+    if solver_spec:
+        same_file = bool(generator_spec) and generator_spec.partition(":")[0] == solver_spec.partition(":")[0]
+        _static_report(solver_spec, "MySolver", say, scan_file=not same_file)
     if generator_spec:
         try:
             cls = _load_class(generator_spec)
@@ -160,7 +265,7 @@ def run_checks(generator_spec: str | None, solver_spec: str | None, games: list[
         for label, bank_path in banks:
             out(f"\n  -- {label}")
             with SandboxedSolver(solver_spec, mode="local", extra_pythonpath=extra_paths) as sv:
-                summary = run_match(sv, bank_path, time_limit_s, time_limit_s + 5.0)
+                summary = run_match(sv, bank_path, time_limit_s, time_limit_s + 3.0)
             report["solver"][label] = summary
             for g in games:
                 st = summary["per_game"].get(g)
@@ -204,7 +309,7 @@ def main() -> int:
     parser.add_argument("--solver", help="modul.yolu:SinifAdi")
     parser.add_argument("--games", help="virgullu oyun listesi (varsayilan: hepsi)")
     parser.add_argument("--per-type", type=int, default=3, help="oyun basina puzzle sayisi (varsayilan 3)")
-    parser.add_argument("--time-limit", type=float, default=10.0, help="solver sure siniri (sn, varsayilan 10)")
+    parser.add_argument("--time-limit", type=float, default=5.0, help="solver sure siniri (sn, varsayilan 5 = hakem degeri)")
     parser.add_argument("--gen-timeout", type=float, default=20.0, help="generate() cagrisi sinirI (sn, varsayilan 20)")
     parser.add_argument("--path", action="append", default=[], help="kodunuzun bulundugu klasor (birden fazla verilebilir)")
     args = parser.parse_args()

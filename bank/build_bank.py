@@ -44,6 +44,10 @@ def load_generator_class(spec: str):
 # bu kadar atlar (puzzle index'i bundan kucuk oldugu surece seed'ler birbirinden ayridir).
 _ATTEMPT_SEED_STRIDE = 10_007
 
+# Tek bir puzzle'in (ve witness cozumunun) JSON boyutu siniri (bayt). Dev puzzle'larla havuzu,
+# diski ve dagitimi sisirmeyi engeller. 15x15'lik bir Slitherlink bile birkac KB tutar.
+_MAX_PUZZLE_JSON_BYTES = 100_000
+
 
 def _write_file(path: str, text: str, mode: int) -> None:
     """Dosyayi verilen izinle (rwx bitleri) yazar ve diske zorlar."""
@@ -170,10 +174,15 @@ def build_bank(generator, per_type: int, out_path: str, max_retries_per_puzzle: 
                             last_err, last_err_kind = "generate() puzzle olarak dict döndürmedi", "shape"
                             continue
                         try:  # bank.jsonl'e yazilabilmeli
-                            json.dumps(candidate)
-                            json.dumps(candidate_solution)
+                            puzzle_bytes = len(json.dumps(candidate))
+                            solution_bytes = len(json.dumps(candidate_solution))
                         except (TypeError, ValueError) as e:
                             last_err, last_err_kind = f"puzzle/solution JSON'a çevrilemedi: {e}", "shape"
+                            continue
+                        if puzzle_bytes > _MAX_PUZZLE_JSON_BYTES or solution_bytes > _MAX_PUZZLE_JSON_BYTES:
+                            last_err = (f"puzzle/solution çok büyük ({max(puzzle_bytes, solution_bytes)} bayt, "
+                                        f"sınır {_MAX_PUZZLE_JSON_BYTES})")
+                            last_err_kind = "shape"
                             continue
                         if candidate.get("game") != game:
                             last_err = f"generate() '{game}' istenirken '{candidate.get('game')}' döndürdü"
@@ -191,6 +200,23 @@ def build_bank(generator, per_type: int, out_path: str, max_retries_per_puzzle: 
                             # kanıtlayamadı -- YANİ ÇÖZÜLEBİLİRLİĞİ İSPATLANAMADI. Reddet.
                             last_err, last_err_kind = solution_err, "solution"
                             continue
+
+                        # KANONİK FORM: havuza yazılan puzzle, oyunun kanonik biçimidir (liste sırası,
+                        # bölge numaralandırması, kenar yönü normalize edilir). Böylece bu değerler
+                        # takımlar arası gizli haberleşme kanalı olamaz ve tekrar kontrolü güçlenir.
+                        # Kanonik hal de şekil + witness kontrolünden geçmek zorundadır.
+                        try:
+                            canonical = validator.canonicalize(candidate)
+                            canon_shape_ok, canon_shape_err = validator.validate_puzzle_shape(canonical)
+                            canon_sol_ok, canon_sol_err = validator.validate_solution(canonical, candidate_solution)
+                        except Exception as e:
+                            last_err, last_err_kind = f"kanonik forma çevrilemedi: {type(e).__name__}: {e}", "shape"
+                            continue
+                        if not (canon_shape_ok and canon_sol_ok):
+                            last_err = f"kanonik form geçersiz: {canon_shape_err or canon_sol_err}"
+                            last_err_kind = "shape"
+                            continue
+                        candidate = canonical
 
                         # Tekrar kontrolü: aynı puzzle'ı defalarca bank'e koyup havuzu şişirmek
                         # (ya da tek bir zor puzzle'la skor kasmak) engellenir.
@@ -275,6 +301,8 @@ def main():
                          help="bir oyunda bu kadar puzzle ARDIŞIK başarısız olursa o oyundan vazgeç (varsayılan 10)")
     parser.add_argument("--game-time-budget", type=float, default=600.0,
                          help="oyun başına en fazla harcanacak süre, saniye (varsayılan 600; 0 = sınırsız)")
+    parser.add_argument("--games", default=None,
+                         help="virgullu oyun listesi, ornegin queens,tango,slitherlink (varsayilan: kayitli tum oyunlar)")
     parser.add_argument("--no-isolation", action="store_true",
                          help="(yalnızca hata ayıklama) generator'ı ana process'te çalıştır")
     args = parser.parse_args()
@@ -288,7 +316,8 @@ def main():
                              gen_timeout_s=args.gen_timeout, gen_memory_mb=args.gen_memory_mb,
                              isolate=not args.no_isolation,
                              max_consecutive_failures=args.max_consecutive_failures,
-                             game_time_budget_s=args.game_time_budget or None)
+                             game_time_budget_s=args.game_time_budget or None,
+                             games=[g.strip() for g in args.games.split(",") if g.strip()] if args.games else None)
     except Exception:
         traceback.print_exc()
         sys.exit(1)

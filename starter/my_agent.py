@@ -2,15 +2,21 @@
 starter/my_agent.py -- BASLANGIC SABLONU
 
 Bu dosyayi kopyalayip kendi takim adinizla yeniden adlandirin
-(ornegin takim_x/agent.py) ve asagidaki iki sinifi doldurun.
+(ornegin takim_adi.py: yalnizca harf, rakam, alt cizgi; bosluk ve Turkce karakter YOK)
+ve asagidaki iki sinifi doldurun. Sinif adlarini MyGenerator ve MySolver olarak birakin.
 
 Su haliyle HEMEN CALISIR: referans (baseline) ajanlara yonlendirir, yani
 10 oyunun hepsi icin gecerli puzzle uretir ve cozmeye calisir. Siz tek tek
 oyunlari kendi kodunuzla degistirerek ilerleyin.
 
-Gonderiminizi kontrol edin:
+Gonderiminizi kontrol edin (dosyayi takim_adi.py olarak repo kokune kopyaladiysaniz):
     python3 arena/check_submission.py \
-        --generator starter.my_agent:MyGenerator --solver starter.my_agent:MySolver
+        --generator takim_adi:MyGenerator --solver takim_adi:MySolver
+(Bu sablonu oldugu yerde denemek icin: starter.my_agent:MyGenerator / starter.my_agent:MySolver)
+
+IMPORT KURALI: yalnizca Python standart kutuphanesi ve bu depodaki core/, games/,
+agents_examples/ paketleri import edilebilir (hakem ortaminda bunlar var; numpy ve baska
+paketler YOK). Teslim TEK dosyadir: baska yerel dosya ya da goreli import kullanmayin.
 
 SOZLESME (ozet; ayrinti README'de):
   - generate(game, difficulty, seed) -> (puzzle, solution)

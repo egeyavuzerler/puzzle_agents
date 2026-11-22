@@ -101,6 +101,11 @@ class TournamentFlowTest(unittest.TestCase):
         self.assertAlmostEqual(res["solver_scores"]["x"], 0.0, places=3)
         self.assertAlmostEqual(res["solver_scores"]["y"], 1.0, places=3)
 
+    def test_submission_dir_takim_basina(self):
+        team = parse_team_spec("takimx:agents_examples.baseline:BaselineGenerator:BaselineSolver",
+                               sandbox="docker", submission_dir="submissions/{team}", load_generator=False)
+        self.assertEqual(team["solver"].submission_dir, "submissions/takimx")
+
     def test_tahmin(self):
         solves, secs = estimate_worst_case(15, 10, 3, 12.0, workers=4)
         self.assertEqual(solves, 15 * 15 * 10 * 3)

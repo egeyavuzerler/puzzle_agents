@@ -33,10 +33,13 @@ Kullanim:
 
 YARISMA GUNU (3 oyun, izole, paralel):
     python3 arena/run_tournament.py --games queens,tango,slitherlink --sandbox docker \
-        --submission-dir submissions --workers 4 \
+        --submission-dir 'submissions/{team}' --workers 4 \
         --team takimA:takima:MyGenerator:MySolver --team takimB:takimb:MyGenerator:MySolver ...
   * --games: yalnizca yarisma oyunlari (verilmezse KAYITLI TUM oyunlar; bu durumda generator'lar
     yarismada olmayan oyunlardan da ceza yer).
+  * --submission-dir 'submissions/{team}': {team} yerine takim adi konur; her solver container'ina
+    YALNIZCA kendi takiminin klasoru baglanir (rakip kodunu okuyamaz). {team} yazmazsaniz tum
+    takimlar ayni klasoru gorur.
   * --workers N: farkli solver'lari ayni anda N tane calistirir (yalniz --sandbox local/docker).
     Olculen sureler CPU yarisi yuzunden biraz gurultulu olur; esit skorda siralama etkilenebilir.
   * --prebuilt-banks: havuzlari ONCEDEN container'da urettiyseniz (Dockerfile basligindaki tarif)
@@ -84,6 +87,9 @@ def parse_team_spec(spec: str, sandbox: str = "none", docker_image: str = "puzzl
     name, module_path, gen_class_name, solver_class_name = parts
     # load_generator=False (--prebuilt-banks): generator modulu hakem process'inde import EDILMEZ
     GenClass = _load_class(module_path, gen_class_name) if load_generator else None
+    if submission_dir and "{team}" in submission_dir:
+        # takim basina ayri klasor: her solver SADECE kendi takiminin dosyasini gorur (rakip kodunu okuyamaz)
+        submission_dir = submission_dir.replace("{team}", name)
     if sandbox == "none":
         solver = _load_class(module_path, solver_class_name)()
     else:

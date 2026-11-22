@@ -106,6 +106,33 @@ class TournamentFlowTest(unittest.TestCase):
                                sandbox="docker", submission_dir="submissions/{team}", load_generator=False)
         self.assertEqual(team["solver"].submission_dir, "submissions/takimx")
 
+    def test_havuz_zaman_butcesi(self):
+        teams = _teams(["a", "b"])
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                res = run_tournament(teams, 2, tmp, 5.0, 8.0, 1024, 60, games=["queens"], pool_time_budget_s=0.0)
+        finally:
+            _close(teams)
+        m = res["full_results"]["a"]["b"]["per_game"]["queens"]
+        self.assertGreaterEqual(m["budget_skipped"], m["total"] - 1)  # butce 0: en fazla ilk puzzle calisir
+        self.assertLessEqual(res["solver_scores"]["a"], 0.5)
+
+    def test_uretim_butcesi_deneme_arasinda(self):
+        import time
+        from bank.build_bank import build_bank
+        from core.base import BaseGeneratorAgent
+
+        class Yavas(BaseGeneratorAgent):
+            def generate(self, game, difficulty, seed=None):
+                time.sleep(0.3)
+                raise RuntimeError("hep hata")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t0 = time.time()
+            build_bank(Yavas(), 1, str(Path(tmp, "x.jsonl")), games=["queens"], isolate=False,
+                       game_time_budget_s=0.5, max_consecutive_failures=1000)
+            self.assertLess(time.time() - t0, 3.0)  # butcesiz: 20 deneme x 0.3 sn x puzzle sayisi
+
     def test_tahmin(self):
         solves, secs = estimate_worst_case(15, 10, 3, 12.0, workers=4)
         self.assertEqual(solves, 15 * 15 * 10 * 3)

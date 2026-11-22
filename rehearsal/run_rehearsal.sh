@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# TURNUVA PROVASI (Docker, tek komut). Proje kokunden calistirin:
+#     bash rehearsal/run_rehearsal.sh [HONEST] [WORKERS] [PER_TYPE]
+#   HONEST   durust takim sayisi (varsayilan 8; toplam = HONEST + 8 bozuk takim)
+#   WORKERS  ayni anda kac solver/generator container'i (varsayilan 4)
+#   PER_TYPE oyun basina puzzle (varsayilan 10 = gercek yarisma degeri)
+# Ortam degiskeni HANG_GEN=1 : sonsuz donguye giren bir generator takimi da eklenir.
+# Olcer: 1) puzzle havuzu uretimi (17:30'da baslayan kisim), 2) turnuva matrisi. Toplam <= 60 dk olmali.
+set -u
+HONEST="${1:-8}"; WORKERS="${2:-4}"; PER_TYPE="${3:-10}"
+GAMES="queens,tango,slitherlink"
+DIR="submissions_rehearsal"; OUT="out_rehearsal"
+cd "$(dirname "$0")/.."
+command -v docker >/dev/null || { echo "docker yok"; exit 1; }
+
+echo "== 1/4 image build"; docker build -q -t puzzle-arena . || exit 1
+
+echo "== 2/4 sahte takimlar"
+rm -rf "$DIR" "$OUT"; mkdir -p "$OUT"; chmod 777 "$OUT"
+python3 rehearsal/make_teams.py --out "$DIR" --honest "$HONEST" ${HANG_GEN:+--hang-gen} || exit 1
+TEAMS=$(cat "$DIR/teams.txt")
+
+echo "== 3/4 havuz uretimi (her takim kendi container'inda, $WORKERS paralel)"
+T0=$(date +%s)
+gen_one() {
+  t="$1"; s=$(date +%s)
+  docker run --rm --user 0:0 --network none --read-only --tmpfs /tmp:rw,size=256m \
+    --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add KILL \
+    --security-opt no-new-privileges --pids-limit 256 --memory 4g --cpus 1 \
+    -e PYTHONPATH=/submission:/app \
+    --mount type=bind,src="$PWD/$DIR/$t",dst=/submission,readonly \
+    --mount type=bind,src="$PWD/$OUT",dst=/out \
+    puzzle-arena python /app/bank/build_bank.py --generator "$t:MyGenerator" \
+    --out "/out/${t}_bank.jsonl" --per-type "$PER_TYPE" --games "$GAMES" > "$OUT/${t}_gen.log" 2>&1
+  echo "  $t: $(( $(date +%s)-s )) sn, $(wc -l < "$OUT/${t}_bank.jsonl" 2>/dev/null || echo 0) puzzle"
+}
+export -f gen_one; export DIR OUT PER_TYPE GAMES
+echo $TEAMS | tr ' ' '\n' | xargs -P "$WORKERS" -I{} bash -c 'gen_one {}'
+T1=$(date +%s)
+echo "HAVUZ URETIMI TOPLAM: $((T1-T0)) sn"
+
+echo "== 4/4 turnuva matrisi (docker, workers=$WORKERS, havuz butcesi 150 sn)"
+ARGS=(); for t in $TEAMS; do ARGS+=(--team "$t:$t:MyGenerator:MySolver"); done
+python3 arena/run_tournament.py "${ARGS[@]}" --sandbox docker --prebuilt-banks --bank-dir "$OUT" \
+  --submission-dir "$DIR/{team}" --games "$GAMES" --per-type "$PER_TYPE" \
+  --workers "$WORKERS" --pool-time-budget 150 --time-limit 5 --hard-timeout 8 2>&1 | tee "$OUT/tournament.log"
+T2=$(date +%s)
+echo
+echo "================ OZET ================"
+echo "Havuz uretimi : $((T1-T0)) sn"
+echo "Turnuva matrisi: $((T2-T1)) sn"
+echo "TOPLAM        : $((T2-T0)) sn  (hedef: 3600 sn'in altinda)"
+echo "Loglar: $OUT/ (tournament.log ve <takim>_gen.log). Bunu bana yapistirin: tail -60 $OUT/tournament.log"

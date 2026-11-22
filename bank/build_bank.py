@@ -162,6 +162,10 @@ def build_bank(generator, per_type: int, out_path: str, max_retries_per_puzzle: 
                     last_err = None
                     last_err_kind = None  # "shape" | "solution" | "exception"
                     for attempt in range(max_retries_per_puzzle):
+                        if game_time_budget_s is not None and time.time() - game_start > game_time_budget_s:
+                            # tek bir puzzle'in 20 deneme x 20 sn'si butceyi (600 sn) asmasin
+                            last_err, last_err_kind = "oyun uretim butcesi doldu (deneme arasinda)", "exception"
+                            break
                         ok, res = _call_generate(game, difficulty, (seed + attempt * _ATTEMPT_SEED_STRIDE) % (2**31))
                         if not ok:
                             last_err, last_err_kind = f"generate() hatasi: {res}", "exception"

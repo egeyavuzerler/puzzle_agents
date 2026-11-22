@@ -111,8 +111,14 @@ def run_one(solver, puzzle: dict, time_limit_s: float, hard_timeout_s: float,
 
 def run_match(solver, bank_path: str, time_limit_s: float, hard_timeout_s: float,
               memory_mb: int = 1024, cpu_seconds: int = 60,
-              max_puzzles: int | None = None) -> dict:
+              max_puzzles: int | None = None, pool_time_budget_s: float | None = None) -> dict:
+    """
+    pool_time_budget_s: bu havuza (bank dosyasina) harcanabilecek TOPLAM duvar-saati suresi. Dolunca kalan
+    puzzle'lar calistirilmaz, cozulmemis sayilir (None = sinirsiz). Her puzzle'da sert zaman asimina dusen
+    bir solver'in turnuvayi saatlerce uzatmasini engeller.
+    """
     _auto_register_defaults()
+    pool_start = time.perf_counter()
 
     per_game = {}
     total = 0
@@ -131,10 +137,19 @@ def run_match(solver, bank_path: str, time_limit_s: float, hard_timeout_s: float
 
             per_game.setdefault(game, {"total": 0, "solved": 0, "invalid_solution": 0,
                                         "timeout_or_error": 0, "total_time": 0.0, "solved_time": 0.0,
-                                        "timeouts": 0, "errors": 0, "first_error": None})
+                                        "timeouts": 0, "errors": 0, "first_error": None,
+                                        "budget_skipped": 0})
             stat = per_game[game]
             stat["total"] += 1
             total += 1
+
+            if pool_time_budget_s is not None and time.perf_counter() - pool_start > pool_time_budget_s:
+                stat["timeout_or_error"] += 1
+                stat["budget_skipped"] += 1
+                if stat["first_error"] is None:
+                    stat["first_error"] = (f"havuz zaman butcesi doldu ({pool_time_budget_s:g}s): "
+                                           "kalan puzzle'lar cozulmemis sayildi")
+                continue
 
             if getattr(solver, "is_sandboxed", False):
                 # Sandbox'taki solver kendi sure/oldurme mantigini yonetir (arena/sandboxed_solver.py)
@@ -198,6 +213,8 @@ def main():
     parser.add_argument("--cpu-seconds", type=int, default=60,
                          help="solver process'ine CPU süresi limiti (saniye, varsayılan 60)")
     parser.add_argument("--max-puzzles", type=int, default=None, help="test için havuzun bir kısmı")
+    parser.add_argument("--pool-time-budget", type=float, default=None,
+                         help="bu havuza harcanacak TOPLAM süre (saniye); dolunca kalan puzzle'lar çözülmemiş sayılır")
     parser.add_argument("--sandbox", choices=["none", "local", "docker"], default="none",
                          help="solver'ı nerede çalıştır: none (eski davranış, hakemle aynı process ağacı), "
                               "local (ayrı process, dosya/ağ izolasyonu YOK), "
@@ -222,7 +239,8 @@ def main():
 
     try:
         summary = run_match(solver, args.bank, args.time_limit, hard_timeout,
-                             args.memory_mb, args.cpu_seconds, args.max_puzzles)
+                             args.memory_mb, args.cpu_seconds, args.max_puzzles,
+                             pool_time_budget_s=args.pool_time_budget)
     finally:
         if hasattr(solver, "close"):
             solver.close()

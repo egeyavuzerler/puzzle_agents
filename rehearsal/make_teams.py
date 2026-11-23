@@ -113,11 +113,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="submissions_rehearsal")
     ap.add_argument("--honest", type=int, default=8, help="durust takim sayisi (toplam = bu + 8 bozuk, +1 --hang-gen)")
+    ap.add_argument("--only-honest", action="store_true", help="bozuk takim ekleme, yalnizca durust takimlar")
     ap.add_argument("--hang-gen", action="store_true", help="sonsuz donguye giren bir GENERATOR takimi ekle (provayi ~10 dk uzatir)")
     a = ap.parse_args()
     out = Path(a.out)
     names = []
-    for name, (desc, body) in build(a.honest, a.hang_gen).items():
+    teams = build(a.honest, a.hang_gen)
+    if a.only_honest:
+        teams = {k: v for k, v in teams.items() if k.startswith("dogru")}
+    for name, (desc, body) in teams.items():
         d = out / name
         d.mkdir(parents=True, exist_ok=True)
         (d / f"{name}.py").write_text(HEADER.format(desc=desc) + body, encoding="utf-8")

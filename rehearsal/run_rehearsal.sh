@@ -4,6 +4,7 @@
 #   HONEST   durust takim sayisi (varsayilan 8; toplam = HONEST + 8 bozuk takim)
 #   WORKERS  ayni anda kac solver/generator container'i (varsayilan 4)
 #   PER_TYPE oyun basina puzzle (varsayilan 10 = gercek yarisma degeri)
+# ONLY_HONEST=1: bozuk takim yok (yalnizca HONEST adet durust takim). POOL_BUDGET=sn: havuz basina sure butcesi (varsayilan 150).
 # Ortam degiskeni HANG_GEN=1 : sonsuz donguye giren bir generator takimi da eklenir.
 # Olcer: 1) puzzle havuzu uretimi (17:30'da baslayan kisim), 2) turnuva matrisi. Toplam <= 60 dk olmali.
 set -u
@@ -17,7 +18,7 @@ echo "== 1/4 image build"; docker build -q -t puzzle-arena . || exit 1
 
 echo "== 2/4 sahte takimlar"
 rm -rf "$DIR" "$OUT"; mkdir -p "$OUT"; chmod 777 "$OUT"
-python3 rehearsal/make_teams.py --out "$DIR" --honest "$HONEST" ${HANG_GEN:+--hang-gen} || exit 1
+python3 rehearsal/make_teams.py --out "$DIR" --honest "$HONEST" ${HANG_GEN:+--hang-gen} ${ONLY_HONEST:+--only-honest} || exit 1
 TEAMS=$(cat "$DIR/teams.txt")
 
 echo "== 3/4 havuz uretimi (her takim kendi container'inda, $WORKERS paralel)"
@@ -49,11 +50,11 @@ if [ "$MISSING" -gt 0 ]; then
   exit 1
 fi
 
-echo "== 4/4 turnuva matrisi (docker, workers=$WORKERS, havuz butcesi 150 sn)"
+echo "== 4/4 turnuva matrisi (docker, workers=$WORKERS, havuz butcesi ${POOL_BUDGET:-150} sn)"
 ARGS=(); for t in $TEAMS; do ARGS+=(--team "$t:$t:MyGenerator:MySolver"); done
 python3 arena/run_tournament.py "${ARGS[@]}" --sandbox docker --prebuilt-banks --bank-dir "$OUT" \
   --submission-dir "$DIR/{team}" --games "$GAMES" --per-type "$PER_TYPE" \
-  --workers "$WORKERS" --pool-time-budget 150 --max-consecutive-errors 5 --time-limit 5 --hard-timeout 8 2>&1 | tee "$OUT/tournament.log"
+  --workers "$WORKERS" --pool-time-budget "${POOL_BUDGET:-150}" --max-consecutive-errors 5 --time-limit 5 --hard-timeout 8 2>&1 | tee "$OUT/tournament.log"
 T2=$(date +%s)
 echo
 echo "================ OZET ================"

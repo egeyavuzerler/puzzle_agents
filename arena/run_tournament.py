@@ -251,9 +251,13 @@ def run_tournament(teams, per_type, bank_dir, time_limit_s, hard_timeout_s,
     lock = threading.Lock()
     done = [0]
 
+    t_start = time.time()
+
     def play(solver_team):
         out = []
+        t_solver = time.time()
         for gen_team in teams:
+            t_pair = time.time()
             summary = run_match(
                 solver_team["solver"], bank_paths[gen_team["name"]],
                 time_limit_s, hard_timeout_s, memory_mb, cpu_seconds, max_puzzles,
@@ -262,8 +266,12 @@ def run_tournament(teams, per_type, bank_dir, time_limit_s, hard_timeout_s,
             with lock:
                 done[0] += 1
                 print(f"[arena {done[0]}/{total_pairs}] {solver_team['name']} solver'i {gen_team['name']} "
-                      f"havuzuna karsi: solve_rate={weighted_actual_rate(summary, weights):.3f}", flush=True)
+                      f"havuzuna karsi: solve_rate={weighted_actual_rate(summary, weights):.3f} "
+                      f"[{time.time() - t_pair:.0f}s, toplam t+{time.time() - t_start:.0f}s]", flush=True)
             out.append((gen_team["name"], summary))
+        with lock:
+            print(f"[sure] {solver_team['name']} solver'i tum havuzlari bitirdi: {time.time() - t_solver:.0f}s "
+                  f"(t+{time.time() - t_start:.0f}s)", flush=True)
         return solver_team["name"], out
 
     if workers > 1:

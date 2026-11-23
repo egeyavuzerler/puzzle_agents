@@ -32,12 +32,22 @@ gen_one() {
     --mount type=bind,src="$PWD/$OUT",dst=/out \
     puzzle-arena python /app/bank/build_bank.py --generator "$t:MyGenerator" \
     --out "/out/${t}_bank.jsonl" --per-type "$PER_TYPE" --games "$GAMES" > "$OUT/${t}_gen.log" 2>&1
-  echo "  $t: $(( $(date +%s)-s )) sn, $(wc -l < "$OUT/${t}_bank.jsonl" 2>/dev/null || echo 0) puzzle"
+  rc=$?
+  echo "  $t: $(( $(date +%s)-s )) sn, $(wc -l < "$OUT/${t}_bank.jsonl" 2>/dev/null || echo 0) puzzle (cikis kodu $rc)"
+  if [ ! -f "$OUT/${t}_bank.jsonl" ]; then
+    echo "  !! $t icin bank dosyasi OLUSMADI. Log ($OUT/${t}_gen.log) son satirlar:"; tail -5 "$OUT/${t}_gen.log" | sed 's/^/     /'
+  fi
 }
 export -f gen_one; export DIR OUT PER_TYPE GAMES
 echo $TEAMS | tr ' ' '\n' | xargs -P "$WORKERS" -I{} bash -c 'gen_one {}'
 T1=$(date +%s)
 echo "HAVUZ URETIMI TOPLAM: $((T1-T0)) sn"
+MISSING=0
+for t in $TEAMS; do [ -f "$OUT/${t}_bank.jsonl" ] || MISSING=$((MISSING+1)); done
+if [ "$MISSING" -gt 0 ]; then
+  echo "HATA: $MISSING takimin havuzu uretilemedi (Docker hatasi?). Matris oynatilmiyor; yukaridaki '!!' satirlarina bakin."
+  exit 1
+fi
 
 echo "== 4/4 turnuva matrisi (docker, workers=$WORKERS, havuz butcesi 150 sn)"
 ARGS=(); for t in $TEAMS; do ARGS+=(--team "$t:$t:MyGenerator:MySolver"); done

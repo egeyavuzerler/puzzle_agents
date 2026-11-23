@@ -4,22 +4,30 @@
 #   HONEST   durust takim sayisi (varsayilan 8; toplam = HONEST + 8 bozuk takim)
 #   WORKERS  ayni anda kac solver/generator container'i (varsayilan 4)
 #   PER_TYPE oyun basina puzzle (varsayilan 10 = gercek yarisma degeri)
+# SUBMISSIONS_DIR=klasor: sahte takim yerine <klasor>/<takim>/<takim>.py gercek teslimlerini kullan. GAME_BUDGET=sn: oyun basina uretim butcesi (varsayilan 600).
 # ONLY_HONEST=1: bozuk takim yok (yalnizca HONEST adet durust takim). POOL_BUDGET=sn: havuz basina sure butcesi (varsayilan 150).
 # Ortam degiskeni HANG_GEN=1 : sonsuz donguye giren bir generator takimi da eklenir.
 # Olcer: 1) puzzle havuzu uretimi (17:30'da baslayan kisim), 2) turnuva matrisi. Toplam <= 60 dk olmali.
 set -u
 HONEST="${1:-8}"; WORKERS="${2:-4}"; PER_TYPE="${3:-10}"
 GAMES="queens,tango,slitherlink"
-DIR="submissions_rehearsal"; OUT="out_rehearsal"
+DIR="${SUBMISSIONS_DIR:-submissions_rehearsal}"; OUT="out_rehearsal"
 cd "$(dirname "$0")/.."
 command -v docker >/dev/null || { echo "docker yok"; exit 1; }
 
 echo "== 1/4 image build"; docker build -q -t puzzle-arena . || exit 1
 
 echo "== 2/4 sahte takimlar"
-rm -rf "$DIR" "$OUT"; mkdir -p "$OUT"; chmod 777 "$OUT"
-python3 rehearsal/make_teams.py --out "$DIR" --honest "$HONEST" ${HANG_GEN:+--hang-gen} ${ONLY_HONEST:+--only-honest} || exit 1
-TEAMS=$(cat "$DIR/teams.txt")
+rm -rf "$OUT"; mkdir -p "$OUT"; chmod 777 "$OUT"
+if [ -n "${SUBMISSIONS_DIR:-}" ]; then
+  # gercek teslim klasorleri: $DIR/<takim>/<takim>.py (MyGenerator + MySolver); sahte takim uretilmez
+  TEAMS=$(cd "$DIR" && ls -d */ | tr -d /)
+  echo "gercek takimlar: $TEAMS"
+else
+  rm -rf "$DIR"
+  python3 rehearsal/make_teams.py --out "$DIR" --honest "$HONEST" ${HANG_GEN:+--hang-gen} ${ONLY_HONEST:+--only-honest} || exit 1
+  TEAMS=$(cat "$DIR/teams.txt")
+fi
 
 echo "== 3/4 havuz uretimi (her takim kendi container'inda, $WORKERS paralel)"
 T0=$(date +%s)
@@ -32,14 +40,14 @@ gen_one() {
     --mount type=bind,src="$PWD/$DIR/$t",dst=/submission,readonly \
     --mount type=bind,src="$PWD/$OUT",dst=/out \
     puzzle-arena python /app/bank/build_bank.py --generator "$t:MyGenerator" \
-    --out "/out/${t}_bank.jsonl" --per-type "$PER_TYPE" --games "$GAMES" > "$OUT/${t}_gen.log" 2>&1
+    --out "/out/${t}_bank.jsonl" --per-type "$PER_TYPE" --games "$GAMES" --game-time-budget "${GAME_BUDGET:-600}" > "$OUT/${t}_gen.log" 2>&1
   rc=$?
   echo "  $t: $(( $(date +%s)-s )) sn, $(wc -l < "$OUT/${t}_bank.jsonl" 2>/dev/null || echo 0) puzzle (cikis kodu $rc)"
   if [ ! -f "$OUT/${t}_bank.jsonl" ]; then
     echo "  !! $t icin bank dosyasi OLUSMADI. Log ($OUT/${t}_gen.log) son satirlar:"; tail -5 "$OUT/${t}_gen.log" | sed 's/^/     /'
   fi
 }
-export -f gen_one; export DIR OUT PER_TYPE GAMES
+export -f gen_one; export DIR OUT PER_TYPE GAMES GAME_BUDGET
 echo $TEAMS | tr ' ' '\n' | xargs -P "$WORKERS" -I{} bash -c 'gen_one {}'
 T1=$(date +%s)
 echo "HAVUZ URETIMI TOPLAM: $((T1-T0)) sn"

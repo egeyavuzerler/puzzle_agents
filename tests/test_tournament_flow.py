@@ -149,6 +149,22 @@ class TournamentFlowTest(unittest.TestCase):
         g = m["per_game"]["queens"]
         self.assertEqual(g["budget_skipped"], g["total"] - 2)
 
+    def test_art_arda_hata_sayaci_oyun_basina(self):
+        from arena.run_match import run_match
+        from bank.build_bank import build_bank
+        from agents_examples.baseline import BaselineGenerator
+        from arena.sandboxed_solver import SandboxedSolver
+        with tempfile.TemporaryDirectory() as tmp:
+            bank = str(Path(tmp, "b.jsonl"))
+            build_bank(BaselineGenerator(), 4, bank, games=["queens", "tango"], isolate=False)
+            s = SandboxedSolver("agents_examples.evil_solvers:CrashingSolver", mode="local")
+            try:
+                m = run_match(s, bank, 5.0, 8.0, max_consecutive_errors=2)
+            finally:
+                s.close()
+        for g in ("queens", "tango"):   # her oyunda ilk 2 puzzle calisir, kalani atlanir (sayac oyun basina)
+            self.assertEqual(m["per_game"][g]["budget_skipped"], m["per_game"][g]["total"] - 2)
+
     def test_tahmin(self):
         solves, secs = estimate_worst_case(15, 10, 3, 12.0, workers=4)
         self.assertEqual(solves, 15 * 15 * 10 * 3)

@@ -121,6 +121,7 @@ def run_match(solver, bank_path: str, time_limit_s: float, hard_timeout_s: float
     _auto_register_defaults()
     pool_start = time.perf_counter()
     consecutive_errors = 0
+    last_game = None
 
     per_game = {}
     total = 0
@@ -144,6 +145,9 @@ def run_match(solver, bank_path: str, time_limit_s: float, hard_timeout_s: float
             stat = per_game[game]
             stat["total"] += 1
             total += 1
+            if game != last_game:           # art arda hata sayaci OYUN BASINA calisir: bir oyundaki
+                consecutive_errors = 0      # basarisizlik sonraki oyunun puzzle'larini kesmesin
+                last_game = game
 
             budget_out = pool_time_budget_s is not None and time.perf_counter() - pool_start > pool_time_budget_s
             streak_out = max_consecutive_errors is not None and consecutive_errors >= max_consecutive_errors

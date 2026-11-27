@@ -381,7 +381,7 @@ def main():
                          help="ayni anda kac solver calissin (yalnizca --sandbox local/docker; varsayilan 1)")
     parser.add_argument("--max-consecutive-errors", type=int, default=None,
                          help="bir havuzda art arda bu kadar hata/sert zaman asimi olursa kalan puzzle'lar cozulmemis "
-                              "sayilir (takili solver maliyeti: N x hard-timeout / havuz). Yarisma onerisi: 15 (sayac OYUN BASINA calisir)")
+                              "sayilir (takili solver maliyeti: N x hard-timeout / havuz). Yarisma onerisi: 30 (sayac OYUN BASINA calisir)")
     parser.add_argument("--pool-time-budget", type=float, default=None,
                          help="bir solver'in TEK bir rakip havuzuna harcayabilecegi toplam sure (sn); dolunca kalan puzzle'lar "
                               "cozulmemis sayilir. Yarisma onerisi (100 puzzle/oyun): 250")
